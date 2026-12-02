@@ -771,7 +771,15 @@ pub fn on_status(ctx: &Ctx) {
         let summary = m.prefs.summary && m.call.calls.ended.is_some_and(|e| e.summary());
         (u, summary)
     };
-    if u.appeared && ctx.page() != Page::Call {
+    // (TP5) a ringing call with a 1.22 shell is the shell's: banner while in use, full screen otherwise (it shows
+    // our call page itself); pulling ourselves to the front here would always make it full screen
+    let ringing = ctx
+        .m
+        .borrow()
+        .status
+        .as_ref()
+        .is_some_and(|s| s.calls.as_slice().iter().any(calls::ringing));
+    if u.appeared && ctx.page() != Page::Call && !(ringing && shell_keys(ctx)) {
         ctx.go(Page::Call);
     }
     // the summary shows only over the call screens (the user may be in Add call)
