@@ -48,6 +48,11 @@ fn run() -> Result<(), i32> {
     let ui = MessagesApp::new().map_err(|_| -2)?;
     ui.global::<Theme>().set_dp(app.dp);
     ui.show().map_err(|_| -2)?;
+    // (D7) the kit's text size follows display.font_size
+    if let Err(e) = app.watch_font_scale() {
+        dprintln!("neomsg: cannot watch the text size ({})", e);
+    }
+    neoapp::font_scale!(ui, app);
     for prefix in ["phone.", "contacts."] {
         if let Err(e) = app.watch_settings(prefix) {
             dprintln!("neomsg: cannot watch {} ({})", prefix, e);
@@ -185,10 +190,13 @@ fn run() -> Result<(), i32> {
                 }
                 // a tap on our entry in the shade, or on its Reply / Call
                 Some(AppEvent::Notified { id, action }) => msgs::notified(&ctx, id, action),
+                // (TP4) a reply written in the card itself (a 1.22 shell)
+                Some(AppEvent::NotifyReply { id }) => msgs::replied(&ctx, id),
                 // the toast's Undo (a swiped conversation)
                 Some(AppEvent::NoteAction) => msgs::undo(&ctx),
                 Some(AppEvent::Settings { .. }) => {
                     ctx.reload_prefs();
+                    neoapp::font_scale!(ctx.ui(), ctx.app);
                     let rev = contacts_rev(&ctx.app);
                     if rev != book_rev {
                         book_rev = rev;

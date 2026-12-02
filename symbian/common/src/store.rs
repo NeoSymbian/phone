@@ -14,7 +14,8 @@ use e32::dprintln;
 use e32::fs::{File, Fs, mode};
 use e32::sys::err;
 
-const DIR: &str = "C:\\private\\e0005001\\";
+/// The three apps' private folder (Phone's SID): the book, its staging copies, the quick replies.
+pub const DIR: &str = "C:\\private\\e0005001\\";
 const PATH: &str = "C:\\private\\e0005001\\contacts.dat";
 const NEW_PATH: &str = "C:\\private\\e0005001\\contacts.new";
 const BAD_PATH: &str = "C:\\private\\e0005001\\contacts.bad";

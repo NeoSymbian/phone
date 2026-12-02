@@ -285,6 +285,24 @@ impl Modem {
         self.send(op::SMS_SETTINGS, &args)
     }
 
+    /// (modem-ipc 2.10, NEOPHONE only) Do not disturb for calls and messages: [`modem_ipc::alert`] `flags`, the
+    /// favourites' [`phone_rules::block::known_key`] hashes, the UTC second it ends (0 = until turned off). A 2.9
+    /// MODEMD answers KErrNotSupported (-5): everything rings.
+    pub fn alert_policy(&mut self, flags: i32, favourites: &[u32], until_utc: i64) -> i32 {
+        let b: Vec<u8> = favourites
+            .iter()
+            .take(modem_ipc::MAX_KNOWN_BYTES / 4)
+            .flat_map(|k| k.to_le_bytes())
+            .collect();
+        let d = TPtrC8::new(&b);
+        let mut args = TIpcArgs::new();
+        args.int(0, flags);
+        args.desc8(1, &d);
+        // MODEMD reads it as an unsigned second
+        args.int(2, until_utc.clamp(0, i64::from(u32::MAX)) as u32 as i32);
+        self.send(op::ALERT_POLICY, &args)
+    }
+
     /// The contacts' numbers as [`phone_rules::block::known_key`] hashes (for "block unknown numbers").
     pub fn set_known(&mut self, keys: &[u32]) -> i32 {
         let b: Vec<u8> = keys

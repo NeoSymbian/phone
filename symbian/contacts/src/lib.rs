@@ -46,6 +46,11 @@ fn run() -> Result<(), i32> {
     let ui = ContactsApp::new().map_err(|_| -2)?;
     ui.global::<Theme>().set_dp(app.dp);
     ui.show().map_err(|_| -2)?;
+    // (D7) the kit's text size follows display.font_size
+    if let Err(e) = app.watch_font_scale() {
+        dprintln!("neocont: cannot watch the text size ({})", e);
+    }
+    neoapp::font_scale!(ui, app);
     for prefix in ["phone.", "contacts."] {
         if let Err(e) = app.watch_settings(prefix) {
             dprintln!("neocont: cannot watch {} ({})", prefix, e);
@@ -189,6 +194,7 @@ fn run() -> Result<(), i32> {
 
                 Some(AppEvent::Settings { .. }) => {
                     ctx.reload_prefs();
+                    neoapp::font_scale!(ctx.ui(), ctx.app);
                     // the book is ours: nothing to read again
                     ctx.show();
                 }

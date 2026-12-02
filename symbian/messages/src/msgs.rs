@@ -141,6 +141,42 @@ pub fn notified(ctx: &Ctx, id: u32, action: u16) {
     }
 }
 
+/// (TP4) An inline reply written on conversation card `id` (`AppEvent::NotifyReply`): the text goes to that number
+/// as an SMS and the conversation is read, so its card goes. The user stays where they are.
+pub fn replied(ctx: &Ctx, id: u32) {
+    let text = match ctx.app.reply_text(id) {
+        Ok(t) => t,
+        Err(e) => {
+            dprintln!("neomsg: reply unreadable ({})", e);
+            return;
+        }
+    };
+    settle(ctx);
+    let number = ctx
+        .m
+        .borrow()
+        .msgs
+        .threads
+        .iter()
+        .find(|t| messages::alert_id(&t.number) == id)
+        .map(|t| t.number.clone());
+    let Some(number) = number else {
+        return ctx.note("Message not sent: the conversation is gone");
+    };
+    // the message replied to, read once the reply went
+    let newest = newest_of(ctx, &number);
+    let r = ctx.m.borrow_mut().modem.sms_send(&number, &text);
+    if r < 0 {
+        dprintln!("neomsg: reply not queued ({})", r);
+        return ctx.note(messages::send_error(r));
+    }
+    match newest {
+        Some(n) => edit(ctx, st::EDIT_THREAD_READ, n),
+        None => sync(ctx),
+    }
+    ctx.show();
+}
+
 /// The toast's button: Undo (an archive is taken back, a held delete is never sent), or Settings.
 pub fn undo(ctx: &Ctx) {
     if core::mem::take(&mut ctx.m.borrow_mut().msgs.note_settings) {

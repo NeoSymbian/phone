@@ -65,6 +65,9 @@ pub struct Model {
 
 pub struct Ctx {
     pub app: App,
+    /// the shell's version and features (1.22 `SHELL_VERSION`); `None`: a shell before 1.22 (no sticky ringing card,
+    /// no live activity)
+    pub shell: Option<neoapp::ShellVersion>,
     pub ui: slint::Weak<PhoneApp>,
     pub m: RefCell<Model>,
     /// the page the UI server shows for us now (sent only when it changes)
@@ -78,6 +81,8 @@ pub struct Ctx {
     /// the missed-calls card as posted (`Some(None)`: no card; `None`: none sent yet); its actions act on this card,
     /// never on one recomputed at tap time
     missed_card: RefCell<Option<Option<phone_core::recents::MissedCard>>>,
+    /// Do not disturb as MODEMD last took it (flags, end, favourites); `None`: to send (a start, MODEMD gone)
+    alert_sent: RefCell<Option<(i32, i64, Vec<u32>)>>,
 }
 
 /// The shade's missed-calls card's id (the ongoing call's is [`call::CALL_CARD`]).
@@ -85,8 +90,11 @@ pub const MISSED_CARD: u32 = 1;
 
 impl Ctx {
     pub fn new(app: App, ui: &PhoneApp, m: Model) -> Self {
+        let shell = app.shell_version();
+        dprintln!("neophone: shell {:?}", shell);
         Self {
             app,
+            shell,
             ui: ui.as_weak(),
             m: RefCell::new(m),
             shown: RefCell::new(None),
@@ -94,6 +102,7 @@ impl Ctx {
             keyboard: Cell::new((false, 0, 0)),
             badge: Cell::new(u32::MAX),
             missed_card: RefCell::new(None),
+            alert_sent: RefCell::new(None),
         }
     }
 
@@ -362,6 +371,7 @@ impl Ctx {
                 }
             }
             (call::CALL_CARD, 1) => call::end_posted(self),
+            (call::RING_CARD, a) => call::ring_tapped(self, a),
             _ => {}
         }
     }
@@ -567,7 +577,11 @@ impl Ctx {
 
     /// MODEMD sent a status: the call screens open or close, Recents re-reads the log.
     pub fn on_status(&self, status: Option<Status>) {
-        let Some(s) = status else { return };
+        let Some(s) = status else {
+            // MODEMD went (or isn't there yet): it forgets Do not disturb, so it is sent again once it is back
+            *self.alert_sent.borrow_mut() = None;
+            return;
+        };
         let log_changed = {
             let mut m = self.m.borrow_mut();
             m.status = Some(s);
@@ -586,7 +600,42 @@ impl Ctx {
         }
         call::on_status(self);
         prefs::on_status(self);
+        self.sync_alert_policy();
         self.show();
+    }
+
+    /// (D9) Tell MODEMD Do not disturb (`notify.dnd`, its end `notify.dndto`, its exception `notify.dndfav`) and the
+    /// favourites' numbers (modem-ipc 2.10 `ALERT_POLICY`): it then holds a call's ring (favourites and repeat callers
+    /// excepted) and a message's tone. Sent when any of it changes, and again after MODEMD comes back.
+    pub fn sync_alert_policy(&self) {
+        use modem_ipc::alert;
+        use neoui_proto::settings::{Value, keys};
+        let dnd = self.app.setting(keys::NOTIFY_DND).unwrap_or(false);
+        let exceptions = self.app.setting(keys::NOTIFY_DNDFAV).unwrap_or(true);
+        let until = match self.app.setting_raw(keys::NOTIFY_DNDTO.name()) {
+            Ok(Value::Bytes(b)) => neoapp::notification_policy::dnd_until(&b).unwrap_or(0),
+            _ => 0,
+        };
+        let flags =
+            if dnd { alert::DND } else { 0 } | if exceptions { alert::EXCEPTIONS } else { 0 };
+        let favourites = phone_core::people::favourite_keys(&self.m.borrow().book);
+        let want = (flags, until, favourites);
+        if self.alert_sent.borrow().as_ref() == Some(&want) {
+            return;
+        }
+        let r = self
+            .m
+            .borrow_mut()
+            .modem
+            .alert_policy(want.0, &want.2, want.1);
+        match r {
+            // no MODEMD yet: sent with its first status
+            phone_common::modem::NOT_READY => return,
+            0 => {}
+            // a 2.9 MODEMD has no alert policy (everything rings); other errors aren't retried until a change
+            e => dprintln!("neophone: alert policy not taken ({})", e),
+        }
+        *self.alert_sent.borrow_mut() = Some(want);
     }
 
     /// Time-driven updates (the call timer, notes, DTMF pauses); the next wake in µs.

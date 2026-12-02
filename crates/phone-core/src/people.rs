@@ -290,6 +290,21 @@ pub fn known_keys(book: &Book) -> Vec<u32> {
     v
 }
 
+/// The favourites' numbers as [`phone_rules::block::known_key`], sorted, once each: MODEMD lets them ring through Do
+/// not disturb (modem-ipc 2.10 `ALERT_POLICY`).
+pub fn favourite_keys(book: &Book) -> Vec<u32> {
+    let mut v: Vec<u32> = book
+        .contacts
+        .iter()
+        .filter(|c| c.favourite)
+        .flat_map(|c| &c.numbers)
+        .filter_map(|(_, n)| phone_rules::block::known_key(n))
+        .collect();
+    v.sort_unstable();
+    v.dedup();
+    v
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -481,6 +496,14 @@ mod tests {
         let k = known_keys(&b);
         assert_eq!(k.len(), 2);
         assert!(k.windows(2).all(|w| w[0] < w[1]));
+        assert!(favourite_keys(&b).is_empty());
+        let mut fav = person("C", "", "", &["+15550123", "+1 555 0123"]);
+        fav.favourite = true;
+        b.add(fav).unwrap();
+        assert_eq!(
+            favourite_keys(&b),
+            [phone_rules::block::known_key("+15550123").unwrap()]
+        );
         assert_eq!(block_text(true, true), "Calls and messages");
         assert_eq!(block_text(true, false), "Calls");
         let b = Birthday::new(3, 14, Some(1990)).unwrap();
