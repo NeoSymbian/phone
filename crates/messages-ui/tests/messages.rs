@@ -367,6 +367,10 @@ fn boards() {
             open: false,
             member: false,
             ongoing: false,
+            // (1.22) as the shell fills them: Messages' cards are Conversation style; no ringing call, no reply open
+            style: if app.0 == "messages" { 3 } else { 0 },
+            sticky: false,
+            inline_reply: false,
         }
     };
     s.ui.set_missed(0);

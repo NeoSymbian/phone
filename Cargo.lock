@@ -2435,7 +2435,7 @@ dependencies = [
 [[package]]
 name = "modem-ipc"
 version = "0.1.0"
-source = "git+https://github.com/NeoSymbian/neohw?rev=bbc39e2501e3051619765441746013bcacc29ff4#bbc39e2501e3051619765441746013bcacc29ff4"
+source = "git+https://github.com/NeoSymbian/neohw?rev=26e36469c9953c942d7bffac50c6c16f623b6933#26e36469c9953c942d7bffac50c6c16f623b6933"
 
 [[package]]
 name = "moxcms"
@@ -2588,7 +2588,7 @@ dependencies = [
 [[package]]
 name = "neoui-kit"
 version = "0.1.0"
-source = "git+https://github.com/NeoSymbian/neoui?rev=3274b8a4d641296b77d9ab3ce28143ce5a1e3375#3274b8a4d641296b77d9ab3ce28143ce5a1e3375"
+source = "git+https://github.com/NeoSymbian/neoui?rev=f624ade361878ccfd4ec87b2a939340ad5100399#f624ade361878ccfd4ec87b2a939340ad5100399"
 dependencies = [
  "slint-build",
 ]
@@ -3135,7 +3135,7 @@ dependencies = [
 [[package]]
 name = "phone-rules"
 version = "0.1.0"
-source = "git+https://github.com/NeoSymbian/neohw?rev=bbc39e2501e3051619765441746013bcacc29ff4#bbc39e2501e3051619765441746013bcacc29ff4"
+source = "git+https://github.com/NeoSymbian/neohw?rev=26e36469c9953c942d7bffac50c6c16f623b6933#26e36469c9953c942d7bffac50c6c16f623b6933"
 
 [[package]]
 name = "phone-ui"
@@ -3894,7 +3894,7 @@ dependencies = [
 [[package]]
 name = "sms"
 version = "0.1.0"
-source = "git+https://github.com/NeoSymbian/neohw?rev=bbc39e2501e3051619765441746013bcacc29ff4#bbc39e2501e3051619765441746013bcacc29ff4"
+source = "git+https://github.com/NeoSymbian/neohw?rev=26e36469c9953c942d7bffac50c6c16f623b6933#26e36469c9953c942d7bffac50c6c16f623b6933"
 
 [[package]]
 name = "snafu"
