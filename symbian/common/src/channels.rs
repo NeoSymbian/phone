@@ -14,10 +14,12 @@ pub mod messages {
     pub const BLOCKED: u8 = 4;
 }
 
-/// Phone's channels: the ongoing call's card and the missed calls'.
+/// Phone's channels: the ongoing call's card, the missed calls' and (TP5) the ringing call's, Urgent so it shows as
+/// the heads-up banner and gets past Do not disturb.
 pub mod phone {
     pub const CALLS: u8 = 1;
     pub const MISSED: u8 = 2;
+    pub const INCOMING: u8 = 3;
 }
 
 const MESSAGES: [(u8, u8, &str, &str); 4] = [
@@ -47,7 +49,7 @@ const MESSAGES: [(u8, u8, &str, &str); 4] = [
     ),
 ];
 
-const PHONE: [(u8, u8, &str, &str); 2] = [
+const PHONE: [(u8, u8, &str, &str); 3] = [
     (
         phone::CALLS,
         importance::DEFAULT,
@@ -59,6 +61,12 @@ const PHONE: [(u8, u8, &str, &str); 2] = [
         importance::DEFAULT,
         "Missed calls",
         "Calls you didn't answer",
+    ),
+    (
+        phone::INCOMING,
+        importance::URGENT,
+        "Incoming",
+        "A call ringing while you use the phone",
     ),
 ];
 

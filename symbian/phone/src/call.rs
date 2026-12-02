@@ -3,6 +3,11 @@
 //! conference, the keypad, the summary.
 //! [`phone_core::calls`] picks the screen from MODEMD's call list; this module fills `CallState`, sends the buttons to
 //! MODEMD, opens the screens for a new call and closes them (after the summary) when the last call ends.
+//!
+//! With a 1.22 shell (`SHELL_VERSION`) a ringing call is also the Urgent sticky Call card (TP5): the shell shows it as
+//! the heads-up banner while the phone is in use, and brings these screens up full screen when it is off, locked or
+//! on home. A call in progress is the Call-kind live activity (TP6) the island draws with Mute · Keypad · Speaker ·
+//! End. A shell before 1.22 gets neither: it pulls the call screen up itself, as before.
 
 use crate::ctx::Ctx;
 use alloc::format;
@@ -11,9 +16,10 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use e32::time::millis;
 use modem_ipc::{Call, call as st};
+use neoapp::activity::{self, Activity, Trail};
 use neoapp::card;
 use phone_common::ui::{Chrome, tool};
-use phone_core::calls::{self, Screen, Tracker};
+use phone_core::calls::{self, CardCall, RingAct, Screen, Tracker};
 use phone_core::page::{ContactsView, Page, PhoneView};
 use phone_ui::{CallState, Party, PhoneApp};
 use slint::{Color, ComponentHandle, SharedString};
@@ -40,10 +46,20 @@ pub struct State {
     card_call: Option<phone_core::calls::CardCall>,
     /// the card was reconciled with a MODEMD status since the app started (a restart may have left one in the shade)
     card_synced: bool,
+    /// the ringing card as posted (TP5): the call it rings for (None: no card); reconciled once after a start
+    ring: Option<CardCall>,
+    ring_synced: bool,
+    /// the call's live activity as sent (TP6): call id, line, muted/speaker flags (None: none)
+    activity: Option<(u8, &'static str, u8)>,
+    activity_synced: bool,
 }
 
 /// The ongoing call card's id (the missed-calls card is [`crate::ctx::MISSED_CARD`]).
 pub const CALL_CARD: u32 = 2;
+/// The ringing call's card (TP5).
+pub const RING_CARD: u32 = 3;
+/// The call's live activity (TP6).
+const CALL_ACTIVITY: u8 = 0;
 
 pub fn bind(ctx: &Rc<Ctx>, ui: &PhoneApp) {
     let ctx = Rc::downgrade(ctx);
@@ -207,15 +223,7 @@ pub fn end_posted(ctx: &Ctx) {
 /// The shade's ongoing call card (top-panel TP2b, Live section): the caller, "Calling…" or "Call in progress" since
 /// the call connected, and End; it goes when the call ends or rings (the incoming screen shows then).
 fn sync_card(ctx: &Ctx) {
-    let (main, _) = calls_of(screen(ctx));
-    let want = main.and_then(|c| match screen(ctx) {
-        Screen::Calling(_) => Some((c, "Calling…")),
-        Screen::Active(_)
-        | Screen::Waiting { .. }
-        | Screen::Two { .. }
-        | Screen::Conference { .. } => Some((c, "Call in progress")),
-        _ => None,
-    });
+    let want = in_call(ctx);
     // the first status after a start reconciles whatever the shade still has, even with no call
     {
         let m = ctx.m.borrow();
@@ -243,11 +251,7 @@ fn sync_card(ctx: &Ctx) {
                 page: phone_core::page::number::phone::CALL,
                 actions: alloc::vec!["End".into()],
                 initials: p.initials.as_str().into(),
-                tint: if p.initials.is_empty() {
-                    0
-                } else {
-                    p.tint.as_argb_encoded() & 0xff_ffff
-                },
+                tint: card_tint(&p),
                 flags: card::NOTIFY_ONGOING,
                 style: card::style::CALL,
                 channel: phone_common::channels::phone::CALLS,
@@ -266,6 +270,262 @@ fn sync_card(ctx: &Ctx) {
             m.call.card_synced = true;
         }
         Err(e) => e32::dprintln!("neophone: call card not posted ({})", e),
+    }
+}
+
+/// The call going on (dialled or connected) and its line; `None` while nothing goes on or a call only rings.
+fn in_call(ctx: &Ctx) -> Option<(Call, &'static str)> {
+    let screen = screen(ctx);
+    let (main, _) = calls_of(screen);
+    main.and_then(|c| match screen {
+        Screen::Calling(_) => Some((c, "Calling…")),
+        Screen::Active(_)
+        | Screen::Waiting { .. }
+        | Screen::Two { .. }
+        | Screen::Conference { .. } => Some((c, "Call in progress")),
+        _ => None,
+    })
+}
+
+/// A number to text back: not a private caller's.
+fn can_message(c: &Call) -> bool {
+    !c.number.as_str().is_empty() && c.presentation != phone_rules::caller::presentation::RESTRICTED
+}
+
+/// An avatar's colour for a card or activity (0 for a caller with no contact: the shell's grey).
+fn card_tint(p: &Party) -> u32 {
+    if p.initials.is_empty() {
+        0
+    } else {
+        p.tint.as_argb_encoded() & 0xff_ffff
+    }
+}
+
+/// Whether the shell draws a Call card's Answer and Reject (1.22 `SHELL_CALL_KEYS`).
+fn shell_keys(ctx: &Ctx) -> bool {
+    ctx.shell.is_some_and(|v| v.has(neoapp::SHELL_CALL_KEYS))
+}
+
+/// The ringing call's card (TP5, O1): Urgent, Call style, sticky, ongoing. Only for a 1.22 shell (an older one
+/// refuses `NOTIFY_STICKY` and pulls the call screen up itself); it goes when the call stops ringing.
+fn sync_ring(ctx: &Ctx) {
+    if ctx.shell.is_none() {
+        return;
+    }
+    let ringing = match screen(ctx) {
+        Screen::Incoming(c) => Some(c),
+        _ => None,
+    };
+    let want = ringing.map(|c| CardCall::of(&c));
+    {
+        let m = ctx.m.borrow();
+        if m.call.ring_synced && m.call.ring == want {
+            return;
+        }
+    }
+    let r = match ringing {
+        Some(c) => {
+            let p = party(ctx, &c);
+            let acts = calls::ring_actions(shell_keys(ctx), can_message(&c));
+            let text = if p.line.is_empty() {
+                "Incoming call"
+            } else {
+                p.line.as_str()
+            };
+            ctx.app.notify(&neoapp::Notification {
+                id: RING_CARD,
+                title: phone_core::messages::cut(&p.name, neoui_proto::ipc::TITLE_MAX).into(),
+                text: phone_core::messages::cut(text, neoui_proto::page::TEXT_MAX).into(),
+                page: phone_core::page::number::phone::CALL,
+                actions: acts.iter().map(|a| a.0.into()).collect(),
+                action_kinds: acts
+                    .iter()
+                    .map(|a| match a.1 {
+                        RingAct::Reply => card::action::REPLY,
+                        _ => card::action::IN_PLACE,
+                    })
+                    .collect(),
+                initials: p.initials.as_str().into(),
+                tint: card_tint(&p),
+                flags: card::NOTIFY_STICKY | card::NOTIFY_ONGOING,
+                style: card::style::CALL,
+                channel: phone_common::channels::phone::INCOMING,
+                when: neoapp::wall_ms().max(0) as u64,
+                ..Default::default()
+            })
+        }
+        None => ctx.app.cancel_notify(RING_CARD),
+    };
+    match r {
+        Ok(()) => {
+            let mut m = ctx.m.borrow_mut();
+            m.call.ring = want;
+            m.call.ring_synced = true;
+        }
+        Err(e) => e32::dprintln!("neophone: ringing card not posted ({})", e),
+    }
+}
+
+/// A tap on the ringing card: the shell's Answer and Reject (`CALL_ANSWER`/`CALL_REJECT`) or one of its actions,
+/// for the call it was posted for only. Answered from the banner, the call goes on where the user is (the island).
+pub fn ring_tapped(ctx: &Ctx, action: u16) {
+    let what = match action {
+        card::CALL_ANSWER => RingAct::Answer,
+        card::CALL_REJECT => RingAct::Reject,
+        // the card itself: the shell opens the call screen
+        0 => return,
+        i => match calls::ring_actions(shell_keys(ctx), true).get(usize::from(i) - 1) {
+            Some(a) => a.1,
+            None => return,
+        },
+    };
+    let id = {
+        let m = ctx.m.borrow();
+        let calls = m.status.as_ref().map_or(&[][..], |s| s.calls.as_slice());
+        m.call.ring.as_ref().and_then(|c| c.ringing_in(calls))
+    };
+    let Some(id) = id else {
+        e32::dprintln!("neophone: a stale ringing card action");
+        return;
+    };
+    let r = {
+        let mut m = ctx.m.borrow_mut();
+        match what {
+            RingAct::Answer => m.modem.answer(id),
+            RingAct::Reject => m.modem.hangup(id),
+            RingAct::Silence if m.call.silenced.is_none() => {
+                m.call.silenced = Some(id);
+                m.modem.silence(id)
+            }
+            RingAct::Silence => 0,
+            // no inline field (the shell opened the app): the call screen's quick replies
+            RingAct::Reply => {
+                drop(m);
+                ctx.go(Page::Call);
+                return act(ctx, "message", "");
+            }
+        }
+    };
+    if r < 0 {
+        ctx.note(&format!("Action failed ({r})"));
+    }
+    show(ctx);
+}
+
+/// (TP4) Reply with message, written in the banner: the call is rejected as busy, then the text goes to the caller.
+pub fn ring_replied(ctx: &Ctx) {
+    let text = match ctx.app.reply_text(RING_CARD) {
+        Ok(t) => t,
+        Err(e) => {
+            e32::dprintln!("neophone: reply unreadable ({})", e);
+            return;
+        }
+    };
+    let (posted, id) = {
+        let m = ctx.m.borrow();
+        let calls = m.status.as_ref().map_or(&[][..], |s| s.calls.as_slice());
+        let posted = m.call.ring.clone();
+        let id = posted.as_ref().and_then(|c| c.ringing_in(calls));
+        (posted, id)
+    };
+    let Some(posted) = posted.filter(|c| !c.number.is_empty()) else {
+        return ctx.note("No number to message");
+    };
+    // the caller may have hung up already: the text still goes
+    if let Some(id) = id {
+        let r = ctx.m.borrow_mut().modem.hangup(id);
+        if r < 0 {
+            ctx.note(&format!("Action failed ({r})"));
+        }
+    }
+    quick_reply(ctx, &posted.number, &text);
+}
+
+/// The call's live activity (TP6, O1): Call kind, the caller, counting up from the connect (Since); the shell draws
+/// Mute · Keypad · Speaker · End and sends them back as `ActivityTap`. Sent again only when the call, its line or
+/// its muted/speaker state changes (the shell ticks the time itself).
+fn sync_activity(ctx: &Ctx) {
+    if ctx.shell.is_none() {
+        return;
+    }
+    let want = in_call(ctx);
+    let flags = {
+        let m = ctx.m.borrow();
+        let audio = m.status.map(|s| s.audio).unwrap_or_default();
+        (if audio.muted {
+            activity::flag::MUTED
+        } else {
+            0
+        }) | (if audio.speaker {
+            activity::flag::SPEAKER
+        } else {
+            0
+        })
+    };
+    let key = want.map(|(c, t)| (c.id, t, flags));
+    {
+        let m = ctx.m.borrow();
+        if m.call.activity_synced && m.call.activity == key {
+            return;
+        }
+    }
+    let r = match want {
+        Some((c, line)) => {
+            let p = party(ctx, &c);
+            let since = ctx.m.borrow().call.calls.seconds(c.id, millis());
+            let trail = match since {
+                Some(s) if calls::connected(&c) => {
+                    Trail::Since((neoapp::wall_ms() - i64::from(s) * 1000).max(0) as u64)
+                }
+                _ => Trail::Text("Calling".into()),
+            };
+            let text = if p.line.is_empty() {
+                line
+            } else {
+                p.line.as_str()
+            };
+            ctx.app.activity(&Activity {
+                id: CALL_ACTIVITY,
+                kind: activity::kind::CALL,
+                flags,
+                tint: card_tint(&p),
+                page: phone_core::page::number::phone::CALL,
+                title: phone_core::messages::cut(&p.name, activity::TITLE_MAX).into(),
+                text: phone_core::messages::cut(text, activity::TEXT_MAX).into(),
+                trail,
+                ..Activity::default()
+            })
+        }
+        None => ctx.app.end_activity(CALL_ACTIVITY),
+    };
+    match r {
+        Ok(()) => {
+            let mut m = ctx.m.borrow_mut();
+            m.call.activity = key;
+            m.call.activity_synced = true;
+        }
+        Err(e) => e32::dprintln!("neophone: call activity not sent ({})", e),
+    }
+}
+
+/// A key the island draws on the call (`activity::key`); a tap on the activity itself (0) came with its page.
+pub fn activity_tap(ctx: &Ctx, i: u8) {
+    match i {
+        activity::key::MUTE => act(ctx, "mute", ""),
+        activity::key::SPEAKER => act(ctx, "speaker", ""),
+        activity::key::END => act(ctx, "end", ""),
+        // the keypad is on the call screen: it comes forward with the keypad open
+        activity::key::KEYPAD => {
+            ctx.m.borrow_mut().call.keypad = true;
+            ctx.go(Page::Call);
+            let _ = phone_common::open_number(
+                &ctx.app,
+                phone_core::page::app::PHONE,
+                phone_core::page::number::phone::CALL,
+                "",
+            );
+        }
+        _ => {}
     }
 }
 
@@ -440,11 +700,7 @@ pub fn show(ctx: &Ctx) {
     g.set_keypad(keypad);
     g.set_tones(tones.into());
     g.set_duration(duration.into());
-    // a number to text back: not a private caller's
-    g.set_can_message(main.is_some_and(|c| {
-        !c.number.as_str().is_empty()
-            && c.presentation != phone_rules::caller::presentation::RESTRICTED
-    }));
+    g.set_can_message(main.is_some_and(|c| can_message(&c)));
     let mut replies: Vec<SharedString> = ctx
         .m
         .borrow()
@@ -515,7 +771,15 @@ pub fn on_status(ctx: &Ctx) {
         let summary = m.prefs.summary && m.call.calls.ended.is_some_and(|e| e.summary());
         (u, summary)
     };
-    if u.appeared && ctx.page() != Page::Call {
+    // (TP5) a ringing call with a 1.22 shell is the shell's: banner while in use, full screen otherwise (it shows
+    // our call page itself); pulling ourselves to the front here would always make it full screen
+    let ringing = ctx
+        .m
+        .borrow()
+        .status
+        .as_ref()
+        .is_some_and(|s| s.calls.as_slice().iter().any(calls::ringing));
+    if u.appeared && ctx.page() != Page::Call && !(ringing && shell_keys(ctx)) {
         ctx.go(Page::Call);
     }
     // the summary shows only over the call screens (the user may be in Add call)
@@ -523,6 +787,8 @@ pub fn on_status(ctx: &Ctx) {
         close(ctx);
     }
     sync_card(ctx);
+    sync_ring(ctx);
+    sync_activity(ctx);
 }
 
 pub fn tick(ctx: &Ctx) {

@@ -15,6 +15,7 @@ extern crate alloc;
 mod call;
 mod ctx;
 mod dial;
+mod owner;
 mod prefs;
 
 use alloc::rc::Rc;
@@ -52,7 +53,13 @@ fn run() -> Result<(), i32> {
     let ui = PhoneApp::new().map_err(|_| -2)?;
     ui.global::<Theme>().set_dp(app.dp);
     ui.show().map_err(|_| -2)?;
-    for prefix in ["phone.", "contacts."] {
+    // (D7) the kit's text size follows display.font_size
+    if let Err(e) = app.watch_font_scale() {
+        dprintln!("neophone: cannot watch the text size ({})", e);
+    }
+    neoapp::font_scale!(ui, app);
+    // notify.: Do not disturb for MODEMD (ALERT_POLICY)
+    for prefix in ["phone.", "contacts.", "notify."] {
         if let Err(e) = app.watch_settings(prefix) {
             dprintln!("neophone: cannot watch {} ({})", prefix, e);
         }
@@ -131,6 +138,9 @@ fn run() -> Result<(), i32> {
     prefs::bind(&ctx, &ui);
     ctx.go(Page::Phone(PhoneView::Recents));
     ctx.sync()?;
+    owner::register(&ctx.app);
+    // a report the shell didn't take yet (D4)
+    let mut unsent = None;
 
     rt::block_on(async {
         let mut watch = pin!(modem::Watch::default().next());
@@ -143,7 +153,11 @@ fn run() -> Result<(), i32> {
                 // one NEXT_EVENT stays outstanding while MODEMD's status and the clock come in
                 let mut next = pin!(ctx.app.server.send(proto::NEXT_EVENT, &args));
                 loop {
-                    let wait = ctx.next_wake_us();
+                    // (D4) a report the shell didn't take goes again within a second
+                    let wait = match unsent {
+                        Some(_) => ctx.next_wake_us().min(1_000_000),
+                        None => ctx.next_wake_us(),
+                    };
                     match rt::select(next.as_mut(), rt::select(watch.as_mut(), time::delay(wait)))
                         .await
                     {
@@ -154,6 +168,7 @@ fn run() -> Result<(), i32> {
                             ctx.sync()?;
                         }
                         Either::Right(Either::Right(())) => {
+                            owner::resend(&ctx.app, &mut unsent);
                             ctx.tick();
                             ctx.sync()?;
                         }
@@ -218,12 +233,14 @@ fn run() -> Result<(), i32> {
                 }
                 Some(AppEvent::Settings { .. }) => {
                     prefs::reload(&ctx);
+                    neoapp::font_scale!(ctx.ui(), ctx.app);
                     // Contacts saved the book
                     let rev = contacts_rev(&ctx.app);
                     if rev != book_rev {
                         book_rev = rev;
                         ctx.m.borrow_mut().book = store::load(false).0;
                     }
+                    ctx.sync_alert_policy();
                     ctx.show();
                 }
                 // the kit's layers first (the header's ⋮ menu)
@@ -240,8 +257,18 @@ fn run() -> Result<(), i32> {
                     kf.set_text_h(h as f32);
                 }
                 Some(AppEvent::Answer { i }) => ctx.answer(i == 0),
-                // a tap on a card's action in the shade (Call back, Message, End)
+                // a tap on a card's action in the shade (Call back, Message, End), the ringing banner's keys
                 Some(AppEvent::Notified { id, action }) => ctx.notified(id, action),
+                // (TP4) Reply with message written in the ringing banner
+                Some(AppEvent::NotifyReply {
+                    id: call::RING_CARD,
+                }) => call::ring_replied(&ctx),
+                // (TP6) the island's Mute · Keypad · Speaker · End
+                Some(AppEvent::ActivityTap { id: 0, i }) => call::activity_tap(&ctx, i),
+                // (D4) Settings measures our data or clears the call log
+                Some(AppEvent::OwnerWork { ticket } | AppEvent::ClearTicket { ticket }) => {
+                    owner::work(&ctx, ticket, &mut unsent)
+                }
                 // the navigation mode changed the app's height (Buttons 639 dp, Gestures 679 dp)
                 Some(e @ AppEvent::Area { .. }) => ctx.app.handle(&e),
                 Some(AppEvent::Input(input)) => match input {

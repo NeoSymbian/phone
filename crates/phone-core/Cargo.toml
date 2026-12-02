@@ -11,3 +11,7 @@ contacts = { workspace = true }
 modem-ipc = { workspace = true }
 phone-rules = { workspace = true }
 sms = { workspace = true }
+
+[dev-dependencies]
+# the ringing card's labels must fit the shell's wire format (calls.rs tests)
+neoui-proto = { workspace = true }

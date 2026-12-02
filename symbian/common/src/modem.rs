@@ -104,13 +104,22 @@ pub struct Modem {
 
 impl Modem {
     fn send(&mut self, function: i32, args: &TIpcArgs) -> i32 {
-        if self.session.is_none() {
-            self.session = connect().ok();
+        let mut r = NOT_READY;
+        for _ in 0..2 {
+            if self.session.is_none() {
+                self.session = connect().ok();
+            }
+            let Some(s) = self.session.as_ref() else {
+                return NOT_READY;
+            };
+            r = s.send_receive(function, args).unwrap_or_else(|e| e);
+            // MODEMD restarted: the old session is dead for good, so once more on a new one
+            if r != e32::sys::err::KERR_SERVER_TERMINATED {
+                return r;
+            }
+            self.session = None;
         }
-        match self.session.as_ref() {
-            Some(s) => s.send_receive(function, args).unwrap_or_else(|e| e),
-            None => NOT_READY,
-        }
+        r
     }
 
     fn ints(&mut self, function: i32, a: i32, b: i32) -> i32 {
@@ -283,6 +292,29 @@ impl Modem {
         args.int(0, 1);
         args.desc8(1, &d);
         self.send(op::SMS_SETTINGS, &args)
+    }
+
+    /// (modem-ipc 2.10, NEOPHONE only) Do not disturb for calls and messages: [`modem_ipc::alert`] `flags`, the
+    /// favourites' [`phone_rules::block::known_key`] hashes, the UTC second it ends (0 = until turned off). A 2.9
+    /// MODEMD answers KErrNotSupported (-5): everything rings.
+    pub fn alert_policy(&mut self, flags: i32, favourites: &[u32], until_utc: i64) -> i32 {
+        let b: Vec<u8> = favourites
+            .iter()
+            .take(modem_ipc::MAX_KNOWN_BYTES / 4)
+            .flat_map(|k| k.to_le_bytes())
+            .collect();
+        let d = TPtrC8::new(&b);
+        let mut args = TIpcArgs::new();
+        args.int(0, flags);
+        args.desc8(1, &d);
+        // MODEMD reads it as an unsigned second; a negative end has passed (as the shell reads it), never 0 (no end)
+        let until = if until_utc < 0 {
+            1
+        } else {
+            until_utc.min(i64::from(u32::MAX))
+        };
+        args.int(2, until as u32 as i32);
+        self.send(op::ALERT_POLICY, &args)
     }
 
     /// The contacts' numbers as [`phone_rules::block::known_key`] hashes (for "block unknown numbers").
