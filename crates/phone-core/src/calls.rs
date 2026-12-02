@@ -292,8 +292,8 @@ pub fn tint(contact_id: u32) -> u32 {
 }
 
 /// What a ringing call's card offers (top-panel TP5, O1). A shell that draws Answer and Reject itself (`call_keys`,
-/// protocol 1.22's `SHELL_CALL_KEYS`) reports them apart; the card's own actions are then Silence and Reply with
-/// message (none for a caller who can't be texted). Otherwise the card carries Answer, Reject and Silence.
+/// protocol 1.22's `SHELL_CALL_KEYS`) reports them apart; the card's own actions are then Silence and Message (reply
+/// with a message; none for a caller who can't be texted). Otherwise the card carries Answer, Reject and Silence.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RingAct {
     Answer,
@@ -302,13 +302,14 @@ pub enum RingAct {
     Reply,
 }
 
-/// The ringing card's actions in order (the shell reports action `i` as `i + 1`).
+/// The ringing card's actions in order (the shell reports action `i` as `i + 1`). A label is at most
+/// `neoui_proto::page::ACTION_MAX` (16) bytes, or the shell refuses the card.
 #[must_use]
 pub fn ring_actions(call_keys: bool, can_message: bool) -> Vec<(&'static str, RingAct)> {
     if call_keys {
         let mut v = alloc::vec![("Silence", RingAct::Silence)];
         if can_message {
-            v.push(("Reply with message", RingAct::Reply));
+            v.push(("Message", RingAct::Reply));
         }
         v
     } else {
@@ -364,15 +365,43 @@ mod tests {
         );
     }
 
+    /// Every label fits the shell's limit, and the card as NEOPHONE posts it (`symbian/phone` `sync_ring`) encodes.
+    #[test]
+    fn the_ringing_card_encodes() {
+        use neoui_proto::page::{self, ACTION_MAX, Notification};
+        for (keys, msg) in [(true, true), (true, false), (false, true)] {
+            let acts = ring_actions(keys, msg);
+            for (label, _) in &acts {
+                assert!(label.len() <= ACTION_MAX, "{label}");
+            }
+            let n = Notification {
+                id: 1,
+                title: "Anna Smith".into(),
+                text: "Mobile · +374 91 000000".into(),
+                actions: acts.iter().map(|a| a.0.into()).collect(),
+                action_kinds: acts
+                    .iter()
+                    .map(|a| match a.1 {
+                        RingAct::Reply => page::action::REPLY,
+                        _ => page::action::IN_PLACE,
+                    })
+                    .collect(),
+                initials: "AS".into(),
+                flags: page::NOTIFY_STICKY | page::NOTIFY_ONGOING,
+                style: page::style::CALL,
+                when: 1,
+                ..Notification::default()
+            };
+            assert!(n.encode().is_ok(), "{keys} {msg}");
+        }
+    }
+
     #[test]
     fn the_ringing_card_offers_what_the_shell_does_not_draw() {
         fn names(v: Vec<(&'static str, RingAct)>) -> Vec<&'static str> {
             v.into_iter().map(|a| a.0).collect()
         }
-        assert_eq!(
-            names(ring_actions(true, true)),
-            ["Silence", "Reply with message"]
-        );
+        assert_eq!(names(ring_actions(true, true)), ["Silence", "Message"]);
         assert_eq!(names(ring_actions(true, false)), ["Silence"]);
         assert_eq!(
             ring_actions(false, true)
