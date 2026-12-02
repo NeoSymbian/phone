@@ -600,7 +600,10 @@ impl Ctx {
         }
         call::on_status(self);
         prefs::on_status(self);
-        self.sync_alert_policy();
+        // only until MODEMD took it (a start, MODEMD back): a change comes as AppEvent::Settings
+        if self.alert_sent.borrow().is_none() {
+            self.sync_alert_policy();
+        }
         self.show();
     }
 

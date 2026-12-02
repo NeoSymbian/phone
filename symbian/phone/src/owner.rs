@@ -60,7 +60,8 @@ pub fn work(ctx: &Ctx, ticket: u32, unsent: &mut Option<Unsent>) {
     resend(&ctx.app, unsent);
 }
 
-fn resend(app: &App, unsent: &mut Option<Unsent>) {
+/// Send the report the shell didn't take yet, exactly as made (from the event loop's ticks too).
+pub fn resend(app: &App, unsent: &mut Option<Unsent>) {
     if let Some(u) = unsent.take() {
         let r = app.finish_owner_work(u.ticket, &u.report);
         if let Err(e) = r {

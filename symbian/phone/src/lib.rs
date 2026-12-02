@@ -153,7 +153,11 @@ fn run() -> Result<(), i32> {
                 // one NEXT_EVENT stays outstanding while MODEMD's status and the clock come in
                 let mut next = pin!(ctx.app.server.send(proto::NEXT_EVENT, &args));
                 loop {
-                    let wait = ctx.next_wake_us();
+                    // (D4) a report the shell didn't take goes again within a second
+                    let wait = match unsent {
+                        Some(_) => ctx.next_wake_us().min(1_000_000),
+                        None => ctx.next_wake_us(),
+                    };
                     match rt::select(next.as_mut(), rt::select(watch.as_mut(), time::delay(wait)))
                         .await
                     {
@@ -164,6 +168,7 @@ fn run() -> Result<(), i32> {
                             ctx.sync()?;
                         }
                         Either::Right(Either::Right(())) => {
+                            owner::resend(&ctx.app, &mut unsent);
                             ctx.tick();
                             ctx.sync()?;
                         }
