@@ -50,6 +50,9 @@ fn run() -> Result<(), i32> {
     if let Err(e) = app.watch_font_scale() {
         dprintln!("neocont: cannot watch the text size ({})", e);
     }
+    if let Err(e) = app.watch_language() {
+        dprintln!("neocont: cannot watch the language ({})", e);
+    }
     neoapp::font_scale!(ui, app);
     for prefix in ["phone.", "contacts."] {
         if let Err(e) = app.watch_settings(prefix) {
@@ -195,6 +198,7 @@ fn run() -> Result<(), i32> {
                 Some(AppEvent::Settings { .. }) => {
                     ctx.reload_prefs();
                     neoapp::font_scale!(ctx.ui(), ctx.app);
+                    ctx.app.language();
                     // the book is ours: nothing to read again
                     ctx.show();
                 }

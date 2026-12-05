@@ -57,6 +57,9 @@ fn run() -> Result<(), i32> {
     if let Err(e) = app.watch_font_scale() {
         dprintln!("neophone: cannot watch the text size ({})", e);
     }
+    if let Err(e) = app.watch_language() {
+        dprintln!("neophone: cannot watch the language ({})", e);
+    }
     neoapp::font_scale!(ui, app);
     // notify.: Do not disturb for MODEMD (ALERT_POLICY)
     for prefix in ["phone.", "contacts.", "notify."] {
@@ -234,6 +237,7 @@ fn run() -> Result<(), i32> {
                 Some(AppEvent::Settings { .. }) => {
                     prefs::reload(&ctx);
                     neoapp::font_scale!(ctx.ui(), ctx.app);
+                    ctx.app.language();
                     // Contacts saved the book
                     let rev = contacts_rev(&ctx.app);
                     if rev != book_rev {

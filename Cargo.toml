@@ -28,9 +28,9 @@ modem-ipc = { git = "https://github.com/NeoSymbian/neohw", rev = "231a7a14967604
 phone-rules = { git = "https://github.com/NeoSymbian/neohw", rev = "231a7a14967604bfa173ecbb72c25bb4f6cbd15b" }
 sms = { git = "https://github.com/NeoSymbian/neohw", rev = "231a7a14967604bfa173ecbb72c25bb4f6cbd15b" }
 # NeoSymbian/neoui: the kit (the shared theme, fonts and components, as a build helper)
-neoui-kit = { git = "https://github.com/NeoSymbian/neoui", rev = "747cd200e504baa0ba2be7981838786d069a990a" }
+neoui-kit = { git = "https://github.com/NeoSymbian/neoui", rev = "fde284d1cca09ddc2f2e26321d612f2db523f91d" }
 # its wire types, for tests: what NEOPHONE posts must encode (phone-core)
-neoui-proto = { git = "https://github.com/NeoSymbian/neoui", rev = "747cd200e504baa0ba2be7981838786d069a990a" }
+neoui-proto = { git = "https://github.com/NeoSymbian/neoui", rev = "fde284d1cca09ddc2f2e26321d612f2db523f91d" }
 # the same Slint as neoui (one copy in the ROM, no_std)
 slint = { version = "=1.18.1", default-features = false, features = ["compat-1-2", "unsafe-single-threaded", "libm", "renderer-software"] }
 png = "=0.18.1"

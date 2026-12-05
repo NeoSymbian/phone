@@ -16,3 +16,5 @@ neoui-kit = { workspace = true }
 
 [dev-dependencies]
 png = { workspace = true }
+# po::check (the repo's po/ against the screens' @tr)
+neoui-kit = { workspace = true }
