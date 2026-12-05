@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Phone, Contacts and Messages' own strings (O2), bundled after the kit's neoui.po (neoui_kit::compile_po). None yet:
+# the apps' strings stay English this round; the kit's (dialogs, buttons) come translated from neoui.po.
+msgid ""
+msgstr ""
+"Language: ru\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
