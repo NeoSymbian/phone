@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# NeoStore system packages (docs apps/store-system-apps.md, NS18): one table per exes.txt npk= key. build's
+# tools/npk_stamp.py adds code (HEAD's commit time) and the build number (commit count) for rust/npk.toml.
+
+[phone]
+version = "0.1"
+name = "Phone"
+caption = "Calls, call history and voicemail"
+group = "Apps"
+resident = true
+requires = ["contacts", "messages"]
+
+[contacts]
+version = "0.1"
+name = "Contacts"
+caption = "The phone book"
+group = "Apps"
+
+[messages]
+version = "0.1"
+name = "Messages"
+caption = "SMS conversations"
+group = "Apps"
+resident = true
+requires = ["contacts"]
